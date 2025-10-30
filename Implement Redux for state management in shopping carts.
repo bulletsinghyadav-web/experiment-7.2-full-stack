@@ -1,0 +1,329 @@
+// server.js
+// Single-file fullstack: Express backend + React frontend using Redux for cart management
+// Run:
+//   npm install express
+//   node server.js
+// Then open http://localhost:3000
+
+const express = require('express');
+const app = express();
+app.use(express.json());
+
+// ----------------- Backend: sample products -----------------
+const PRODUCTS = [
+  { id: 'p1', title: 'Wireless Headphones', price: 1999, description: 'Comfortable, long battery life' },
+  { id: 'p2', title: 'Mechanical Keyboard', price: 3499, description: 'Tactile switches, RGB' },
+  { id: 'p3', title: 'Gaming Mouse', price: 1299, description: 'High DPI, ergonomic' },
+  { id: 'p4', title: 'USB-C Cable', price: 299, description: 'Fast charging' },
+];
+
+// GET /api/products
+app.get('/api/products', (req, res) => {
+  // simulate slight latency
+  setTimeout(() => res.json({ products: PRODUCTS }), 250);
+});
+
+// POST /api/checkout  (simulate)
+app.post('/api/checkout', (req, res) => {
+  const { cart } = req.body || {};
+  if (!cart || !Array.isArray(cart) || cart.length === 0) {
+    return res.status(400).json({ error: 'Cart is empty' });
+  }
+  // compute total
+  const total = cart.reduce((s, item) => s + (item.price * item.qty), 0);
+  // fake order id
+  const orderId = 'ORD-' + Date.now();
+  // respond with success
+  return res.json({ ok: true, orderId, total });
+});
+
+// ----------------- Frontend (single-page app) -----------------
+const INDEX = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Shopping Cart with Redux (Single-file)</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;margin:0;padding:1rem;background:#f7f7f9}
+    .wrap{max-width:1000px;margin:0 auto}
+    header{display:flex;justify-content:space-between;align-items:center}
+    .grid{display:grid;grid-template-columns:1fr 380px;gap:1rem;margin-top:1rem}
+    .card{background:#fff;padding:1rem;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,0.06)}
+    .product{border-bottom:1px solid #eee;padding:10px 0}
+    .product:last-child{border-bottom:none}
+    button{padding:8px 10px;border-radius:6px;border:1px solid #ddd;background:#fff;cursor:pointer}
+    .btn-primary{background:#0066ff;color:#fff;border-color:#0066ff}
+    .muted{color:#666;font-size:0.9rem}
+    ul{list-style:none;padding:0;margin:0}
+    li{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px dashed #eee}
+    .qty{display:flex;gap:6px;align-items:center}
+    .small{font-size:0.9rem}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Shop — Redux Cart Demo</h1>
+      <div class="muted">Single-file demo • React + Redux + Axios</div>
+    </header>
+    <div class="grid">
+      <div>
+        <div id="products-root" class="card">
+          <h2>Products</h2>
+          <div id="products-list" class="small">Loading products…</div>
+        </div>
+      </div>
+      <div>
+        <div id="cart-root" class="card">
+          <h2>Cart</h2>
+          <div id="cart-list" class="small">Cart is empty</div>
+        </div>
+        <div class="card" style="margin-top:1rem">
+          <h3>Checkout</h3>
+          <div id="checkout-root" class="small">
+            <button id="checkout-btn" class="btn-primary">Checkout</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Libraries from CDN -->
+  <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+  <script src="https://unpkg.com/redux@4.2.1/dist/redux.min.js"></script>
+  <script src="https://unpkg.com/react-redux@8.1.1/dist/react-redux.min.js"></script>
+  <script src="https://unpkg.com/axios/dist/axios.min.js"></script>
+  <script src="https://unpkg.com/babel-standalone@6/babel.min.js"></script>
+
+  <!-- App code (Babel for JSX) -->
+  <script type="text/babel">
+  const { useState, useEffect } = React;
+  const { createStore } = Redux;
+  const { Provider, useDispatch, useSelector } = ReactRedux;
+
+  // ---------- Redux: actions & reducer ----------
+  const ADD = 'cart/add';
+  const REMOVE = 'cart/remove';
+  const INCREMENT = 'cart/increment';
+  const DECREMENT = 'cart/decrement';
+  const CLEAR = 'cart/clear';
+  const SET = 'cart/set'; // replace entire cart
+
+  function addToCart(product) {
+    return { type: ADD, payload: product };
+  }
+  function removeFromCart(productId) {
+    return { type: REMOVE, payload: productId };
+  }
+  function incrementQty(productId) {
+    return { type: INCREMENT, payload: productId };
+  }
+  function decrementQty(productId) {
+    return { type: DECREMENT, payload: productId };
+  }
+  function clearCart() { return { type: CLEAR }; }
+  function setCart(cart) { return { type: SET, payload: cart }; }
+
+  const initialState = {
+    items: [] // { id, title, price, qty }
+  };
+
+  function cartReducer(state = initialState, action) {
+    switch(action.type) {
+      case ADD: {
+        const p = action.payload;
+        const exists = state.items.find(i => i.id === p.id);
+        if (exists) {
+          return {
+            ...state,
+            items: state.items.map(i => i.id === p.id ? { ...i, qty: i.qty + 1 } : i)
+          };
+        }
+        return { ...state, items: [{ id: p.id, title: p.title, price: p.price, qty: 1 }, ...state.items] };
+      }
+      case REMOVE: {
+        return { ...state, items: state.items.filter(i => i.id !== action.payload) };
+      }
+      case INCREMENT: {
+        return { ...state, items: state.items.map(i => i.id === action.payload ? { ...i, qty: i.qty + 1 } : i) };
+      }
+      case DECREMENT: {
+        return {
+          ...state,
+          items: state.items.flatMap(i => {
+            if (i.id === action.payload) {
+              const q = i.qty - 1;
+              return q > 0 ? [{ ...i, qty: q }] : []; // remove when qty reaches 0
+            }
+            return [i];
+          })
+        };
+      }
+      case CLEAR: return { ...state, items: [] };
+      case SET: return { ...state, items: action.payload || [] };
+      default: return state;
+    }
+  }
+
+  // Create store
+  const store = createStore(cartReducer);
+
+  // ---------- Utilities ----------
+  const money = (v) => '₹' + (v/100).toFixed(2);
+
+  // ---------- Components (vanilla React) ----------
+  function Products() {
+    const dispatch = useDispatch();
+    const [products, setProducts] = useState(null);
+    const [loading, setLoading] = useState(false);
+    useEffect(() => {
+      let cancelled = false;
+      setLoading(true);
+      axios.get('/api/products')
+        .then(res => {
+          if (!cancelled) setProducts(res.data.products || []);
+        })
+        .catch(()=> setProducts([]))
+        .finally(()=> setLoading(false));
+      return () => cancelled = true;
+    }, []);
+
+    if (loading) return <div id="products-list">Loading products…</div>;
+    if (!products) return <div id="products-list">No products</div>;
+
+    return (
+      <div>
+        {products.map(p => (
+          <div key={p.id} className="product">
+            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+              <div style={{flex:1}}>
+                <div style={{fontWeight:600}}>{p.title}</div>
+                <div className="muted small">{p.description}</div>
+              </div>
+              <div style={{textAlign:'right'}}>
+                <div style={{fontWeight:700}}>{money(p.price)}</div>
+                <div style={{marginTop:8}}>
+                  <button onClick={() => dispatch(addToCart(p))} className="btn-primary">Add to cart</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  function Cart() {
+    const dispatch = useDispatch();
+    const items = useSelector(s => s.items);
+
+    const total = items.reduce((s,i) => s + (i.price * i.qty), 0);
+    if (items.length === 0) return <div id="cart-list">Cart is empty</div>;
+
+    return (
+      <div>
+        <ul>
+          {items.map(i => (
+            <li key={i.id}>
+              <div>
+                <div style={{fontWeight:600}}>{i.title}</div>
+                <div className="muted small">{money(i.price)} • Qty: {i.qty}</div>
+              </div>
+              <div className="qty">
+                <button onClick={() => dispatch(decrementQty(i.id))}>−</button>
+                <div style={{padding:'0 8px'}}>{i.qty}</div>
+                <button onClick={() => dispatch(incrementQty(i.id))}>+</button>
+                <button onClick={() => dispatch(removeFromCart(i.id))} style={{marginLeft:8}}>Remove</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+        <div style={{marginTop:10,fontWeight:700}}>Total: {money(total)}</div>
+      </div>
+    );
+  }
+
+  function CheckoutControls() {
+    const items = useSelector(s => s.items);
+    const dispatch = useDispatch();
+    const [loading, setLoading] = useState(false);
+
+    async function doCheckout() {
+      if (items.length === 0) return alert('Cart is empty');
+      setLoading(true);
+      try {
+        const res = await axios.post('/api/checkout', { cart: items });
+        if (res.data && res.data.ok) {
+          alert('Order placed! id=' + res.data.orderId + '\\nTotal: ' + money(res.data.total));
+          dispatch(clearCart());
+        } else {
+          alert('Checkout failed: ' + (res.data && res.data.error ? res.data.error : 'unknown'));
+        }
+      } catch (err) {
+        alert('Checkout error');
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    return (
+      <div>
+        <button id="checkout-btn" onClick={doCheckout} className="btn-primary" disabled={loading}>
+          {loading ? 'Processing…' : 'Checkout'}
+        </button>
+        <button onClick={() => dispatch(clearCart())} style={{marginLeft:8}}>Clear cart</button>
+      </div>
+    );
+  }
+
+  // ---------- Mount the app into existing DOM nodes ----------
+  function App() {
+    return (
+      <div>
+        <Products />
+      </div>
+    );
+  }
+
+  // We mount React into the specific DOM containers created in the HTML.
+  // Products -> #products-list, Cart -> #cart-list, Checkout -> #checkout-root
+  ReactDOM.createRoot(document.getElementById('products-list')).render(
+    <Provider store={store}><Products /></Provider>
+  );
+  ReactDOM.createRoot(document.getElementById('cart-list')).render(
+    <Provider store={store}><Cart /></Provider>
+  );
+  ReactDOM.createRoot(document.getElementById('checkout-root')).render(
+    <Provider store={store}><CheckoutControls /></Provider>
+  );
+
+  // Optional: persist cart across reloads using localStorage
+  // load saved
+  try {
+    const saved = localStorage.getItem('cart_items_v1');
+    if (saved) {
+      store.dispatch(setCart(JSON.parse(saved)));
+    }
+  } catch(e){}
+
+  // subscribe to save
+  store.subscribe(() => {
+    const s = store.getState();
+    localStorage.setItem('cart_items_v1', JSON.stringify(s.items));
+  });
+
+  </script>
+</body>
+</html>
+`;
+
+// Serve index
+app.get('/', (req, res) => res.type('html').send(INDEX));
+
+// Start server
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => {
+  console.log(\`Server running: http://localhost:\${PORT}\`);
+});
